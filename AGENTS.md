@@ -1,126 +1,80 @@
-# Ultracite Code Standards
+# AGENTS.md
 
-This project uses **Ultracite**, a zero-config preset that enforces strict code quality standards through automated formatting and linting.
+Code-mode MCP server for controlling Apple Music on macOS via AppleScript and JXA. Exposes a single `execute` tool running confined JavaScript programs in `psychoscript` 0.3.0. TypeScript on Bun 1.4+ / Node 24+, compiled to `dist/` with `tsc`, linted and formatted with Ultracite (oxlint + `anti-slop` + oxfmt).
 
-## Quick Reference
+## Project map
 
-- **Format code**: `bunx ultracite fix`
-- **Check for issues**: `bunx ultracite check`
-- **Diagnose setup**: `bunx ultracite doctor`
+- `src/index.ts` - CLI entrypoint (`stdio` by default, Streamable HTTP when `APPLE_MUSIC_MCP_HTTP_PORT` is set)
+- `src/server.ts` - MCP server registering `execute`, resources, prompts, and 2026-07-28 cache hints
+- `src/http.ts` - Loopback-only (`127.0.0.1`) Streamable HTTP server with Host and Origin checks
+- `src/program.ts` - `psychoscript` runtime, domain handles, run-scoped read cache, dry run, and mutation ledger
+- `src/help.ts` - `execute` tool `DESCRIPTION`, `help(topic)` texts, and `SandboxInput` boundary type
+- `src/mcp-features.ts` - `music://guide`, `music://now-playing` resources and `curate-playlist`, `library-overview` prompts
+- `src/mutation-lock.ts` - Process-wide promise queue serializing AppleScript writes
+- `src/config.ts`, `src/types.ts`, `src/logger.ts` - Env config, shared schemas (`nameSchema`, `persistentIdSchema`), `MusicToolError`, JSON logging
+- `src/applescript/` - `osascript` runner (`AppleScript` + JXA), error mapping, string/JS literal escaping, JSON output parsing
+- `src/tools/` - Injectable Apple Music operation factories (`create*Operations(execFn)`) and Zod input schemas
 
-Oxlint + Oxfmt (the underlying engine) provides robust linting and formatting. Most issues are automatically fixable.
+<important if="you need to run commands to build, test, lint, format, or typecheck">
 
----
+| Command | What it does |
+| --- | --- |
+| `bun run build` | Compile `src/` to `dist/` (`tsc -p tsconfig.build.json`) |
+| `bun run test` | Run unit and protocol tests (`bun test src`) |
+| `bun run test:integration` | Run all tests including live Apple Music checks (`INTEGRATION=true bun test src`) |
+| `bun run typecheck` | Type check without emitting (`tsc --noEmit`) |
+| `bun run lint` | Lint with oxlint (`oxlint src .github --deny-warnings`) |
+| `bun run lint:fix` | Lint with auto-fixes (`oxlint src .github --deny-warnings --fix`) |
+| `bun run format` | Format repo with oxfmt (`oxfmt .`) |
+| `bun run format:check` | Verify formatting (`oxfmt --check .`) |
+| `bun run check` | Ultracite check (`ultracite check`) |
+| `bun run fix` | Ultracite safe fixes and formatting (`ultracite fix`) |
+| `bunx ultracite doctor` | Diagnose Ultracite setup |
+| `bun run start` | Run compiled server (`node dist/index.js`) |
 
-## Core Principles
+CI runs `format:check`, `lint`, `typecheck`, `test`, and `build`. Run `bun run fix` after edits; `dist/` is gitignored and built on publish (`prepublishOnly`). </important>
 
-Write code that is **accessible, performant, type-safe, and maintainable**. Focus on clarity and explicit intent over brevity.
+<important if="you are adding or changing globals, handles, or methods in the execute program API">
 
-### Type Safety & Explicitness
+- Handles are plain objects of closures (`translate: { functions: "drop" }`); `psychoscript` copies plain fields once at the sandbox boundary, so keep mutable state behind methods (see `src/program.ts`).
+- Validate every sandbox input with Zod via `validate(...)` and type boundary parameters as `SandboxInput` (from `src/help.ts`).
+- Run async host calls through `hostAsync` so `MusicToolError` converts to `psychoscript` `HostFailure(code, message)` with source locations.
+- Update `DESCRIPTION` (keep compact) and the matching `help(topic)` section in `src/help.ts`, plus `README.md` and `CHANGELOG.md`.
+</important>
 
-- Use explicit types for function parameters and return values when they enhance clarity
-- Prefer `unknown` over `any` when the type is genuinely unknown
-- Use const assertions (`as const`) for immutable values and literal types
-- Leverage TypeScript's type narrowing instead of type assertions
-- Use meaningful variable names instead of magic numbers - extract constants with descriptive names
+<important if="you are adding or changing write operations or mutation safety">
 
-### Modern JavaScript/TypeScript
+- Gate every write on `config.writesEnabled` (`assertWritesEnabled`) before mutating or previewing.
+- Support `config.dryRun` without calling `osascript`; generate dry-run IDs with `nextDryRunId` (`DRYRUN...`, alphanumeric so they pass `persistentIdSchema` when chained).
+- Serialize Apple Music writes with `withMutationLock`. Keep slow read scans outside the lock (see `createPlaylistFromCriteriaGlobal` in `src/program.ts`).
+- Record every write in `run.mutations` via `recordMutation` and surface partial bulk failures via `warnPartialFailure`.
+- Invalidate the run-scoped `playlists()`/`folders()` cache (`invalidateTreeCache`) after any playlist or folder mutation.
+- Keep `delete({ confirm: true })` required for playlist deletion; unconfirmed calls must inspect the playlist and fail with its name and track count.
+</important>
 
-- Use arrow functions for callbacks and short functions
-- Prefer `for...of` loops over `.forEach()` and indexed `for` loops
-- Use optional chaining (`?.`) and nullish coalescing (`??`) for safer property access
-- Prefer template literals over string concatenation
-- Use destructuring for object and array assignments
-- Use `const` by default, `let` only when reassignment is needed, never `var`
+<important if="you are editing AppleScript or JXA scripts in src/applescript/ or src/tools/">
 
-### Async & Promises
+- Escape interpolated AppleScript strings with `escapeAppleScriptString` and JXA values with `toJavaScriptLiteral`; never interpolate untrusted input as code.
+- Validate every script JSON payload with `parseAppleScriptJson` and a Zod schema so malformed Music output raises `script_error`.
+- Keep every operation factory (`create*Operations(execFn?: ExecFn)`) injectable so tests never need the Music app.
+</important>
 
-- Always `await` promises in async functions - don't forget to use the return value
-- Use `async/await` syntax instead of promise chains for better readability
-- Handle errors appropriately in async code with try-catch blocks
-- Don't use async functions as Promise executors
+<important if="you are writing or running tests">
 
-### React & JSX
+- Mock `osascript` by passing a fake `ExecFn` to `createRuntime({ execFn })`, `createServer({ execFn })`, or `create*Operations(execFn)` (see `src/program.test.ts`).
+- `src/integration.test.ts` skips unless `INTEGRATION=true` and requires macOS Music.app.
+- `src/config.test.ts` checks that `SERVER_VERSION` matches `package.json`; clean-rebuild `dist/` before smoke-testing `dist/index.js`.
+</important>
 
-- Use function components over class components
-- Call hooks at the top level only, never conditionally
-- Specify all dependencies in hook dependency arrays correctly
-- Use the `key` prop for elements in iterables (prefer unique IDs over array indices)
-- Nest children between opening and closing tags instead of passing as props
-- Don't define components inside other components
-- Use semantic HTML and ARIA attributes for accessibility:
-  - Provide meaningful alt text for images
-  - Use proper heading hierarchy
-  - Add labels for form inputs
-  - Include keyboard event handlers alongside mouse events
-  - Use semantic elements (`<button>`, `<nav>`, etc.) instead of divs with roles
+<important if="you are adding TypeScript imports or types">
 
-### Error Handling & Debugging
+- Import local modules with `.js` extensions (`moduleResolution: "NodeNext"`).
+- `tsconfig.json` enables `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess`; omit optional properties rather than assigning `undefined`.
+- `oxlint.config.ts` enables `ultracite/oxlint/anti-slop`: avoid `unknown` function parameters and `Record<string, unknown>` (use named domain types like `SandboxInput`, `DiagnosticData`, or `Json`), and parse with Zod instead of type assertions.
+</important>
 
-- Remove `console.log`, `debugger`, and `alert` statements from production code
-- Throw `Error` objects with descriptive messages, not strings or other values
-- Use `try-catch` blocks meaningfully - don't catch errors just to rethrow them
-- Prefer early returns over nested conditionals for error cases
+<important if="you are touching HTTP transport or MCP protocol behavior">
 
-### Code Organization
-
-- Keep functions focused and under reasonable cognitive complexity limits
-- Extract complex conditions into well-named boolean variables
-- Use early returns to reduce nesting
-- Prefer simple conditionals over nested ternary operators
-- Group related code together and separate concerns
-
-### Security
-
-- Add `rel="noopener"` when using `target="_blank"` on links
-- Avoid `dangerouslySetInnerHTML` unless absolutely necessary
-- Don't use `eval()` or assign directly to `document.cookie`
-- Validate and sanitize user input
-
-### Performance
-
-- Avoid spread syntax in accumulators within loops
-- Use top-level regex literals instead of creating them in loops
-- Prefer specific imports over namespace imports
-- Avoid barrel files (index files that re-export everything)
-- Use proper image components (e.g., Next.js `<Image>`) over `<img>` tags
-
-### Framework-Specific Guidance
-
-**Next.js:**
-
-- Use Next.js `<Image>` component for images
-- Use `next/head` or App Router metadata API for head elements
-- Use Server Components for async data fetching instead of async Client Components
-
-**React 19+:**
-
-- Use ref as a prop instead of `React.forwardRef`
-
-**Solid/Svelte/Vue/Qwik:**
-
-- Use `class` and `for` attributes (not `className` or `htmlFor`)
-
----
-
-## Testing
-
-- Write assertions inside `it()` or `test()` blocks
-- Avoid done callbacks in async tests - use async/await instead
-- Don't use `.only` or `.skip` in committed code
-- Keep test suites reasonably flat - avoid excessive `describe` nesting
-
-## When Oxlint + Oxfmt Can't Help
-
-Oxlint + Oxfmt will catch most mechanical issues automatically. Focus your attention on:
-
-1. **Business logic correctness** - Oxlint + Oxfmt can't validate your algorithms
-2. **Meaningful naming** - Use descriptive names for functions, variables, and types
-3. **Architecture decisions** - Component structure, data flow, and API design
-4. **Edge cases** - Handle boundary conditions and error states
-5. **User experience** - Accessibility, performance, and usability considerations
-6. **Documentation** - Add comments for complex logic, but prefer self-documenting code
-
----
-
-Most formatting and common issues are automatically fixed by Oxlint + Oxfmt. Run `bunx ultracite fix` before committing to ensure compliance.
+- `src/http.ts` must bind only `127.0.0.1`, refuse requests carrying an `Origin` header, and enforce `localhostAllowedHostnames`.
+- Keep both MCP 2026-07-28 and 2025 legacy protocol negotiation working (verified by `src/stdio.test.ts` and `src/http.test.ts`).
+</important>

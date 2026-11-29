@@ -1,8 +1,3 @@
-import {
-  acceptedContent,
-  inputRequired,
-  inputResponse,
-} from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
 import { escapeAppleScriptString } from "../applescript/escape.js";
@@ -11,13 +6,7 @@ import { runAppleScript } from "../applescript/runner.js";
 import type { ExecFn } from "../applescript/runner.js";
 import { buildScript } from "../applescript/templates.js";
 import { nameSchema, persistentIdSchema } from "../config.js";
-import {
-  defineTool,
-  DESTRUCTIVE_WRITE_ANNOTATIONS,
-  IDEMPOTENT_WRITE_ANNOTATIONS,
-} from "../tool-contracts.js";
 import { MusicToolError } from "../types.js";
-import { playlistSchema } from "./playlists.js";
 import type { Playlist } from "./playlists.js";
 
 const PLAYLIST_KINDS = ["user", "folder", "subscription", "system"] as const;
@@ -62,7 +51,10 @@ type PlaylistInfo = z.output<typeof playlistInfoSchema>;
 const editableKinds = (edit: PlaylistEdit): PlaylistKind[] =>
   PLAYLIST_KINDS.filter((kind) => EDIT_REFUSALS[kind][edit] === undefined);
 
-const assertEditable = (playlist: PlaylistInfo, edit: PlaylistEdit): void => {
+export const assertEditable = (
+  playlist: PlaylistInfo,
+  edit: PlaylistEdit
+): void => {
   const refusal = EDIT_REFUSALS[playlist.kind][edit];
   if (refusal !== undefined) {
     throw new MusicToolError(
@@ -77,35 +69,14 @@ const playlistScriptResultSchema = z.discriminatedUnion("found", [
   playlistInfoSchema.extend({ found: z.literal(true) }),
 ]);
 
-const renamePlaylistInputSchema = z.object({
-  name: nameSchema.describe("New name, 1-255 characters."),
-  playlistId: persistentIdSchema.describe(
-    "Persistent playlist or folder ID from music.list_playlists, music.list_folders, music.create_playlist, or music.create_folder."
-  ),
-});
-const renamePlaylistOutputSchema = z.object({ playlist: playlistSchema });
-
-const deletePlaylistInputSchema = z.object({
-  confirm: z
-    .boolean()
-    .optional()
-    .describe(
-      "Set true only after the user approves this deletion. Used only when the client cannot show a confirmation prompt."
-    ),
-  playlistId: persistentIdSchema.describe(
-    "Persistent playlist ID from music.list_playlists or music.create_playlist. Folders are refused."
-  ),
-});
-const deletePlaylistOutputSchema = z.object({
-  deletedPlaylistId: z
-    .string()
-    .describe("Persistent ID of the deleted playlist."),
-  name: z.string().describe("Name of the deleted playlist."),
+export const renamePlaylistInputSchema = z.object({
+  name: nameSchema,
+  playlistId: persistentIdSchema,
 });
 
-const DELETE_CONFIRMATION_KEY = "confirmDelete";
-const deleteConfirmationSchema = z.object({
-  confirm: z.boolean().describe("Delete the playlist"),
+export const deletePlaylistInputSchema = z.object({
+  confirm: z.boolean().optional(),
+  playlistId: persistentIdSchema,
 });
 
 /**
@@ -235,14 +206,14 @@ export const createPlaylistEditOperations = (execFn?: ExecFn) => {
   };
 };
 
-type PlaylistEditOperations = ReturnType<typeof createPlaylistEditOperations>;
+export type PlaylistEditOperations = ReturnType<
+  typeof createPlaylistEditOperations
+>;
 
-const playlistEditOperations = createPlaylistEditOperations();
-
-const describeTracks = (count: number): string =>
+export const describeTracks = (count: number): string =>
   count === 1 ? "1 track" : `${count} tracks`;
 
-const toPlaylist = (info: PlaylistInfo): Playlist => {
+export const toPlaylist = (info: PlaylistInfo): Playlist => {
   const playlist: Playlist = {
     id: info.id,
     isSmart: info.isSmart,
@@ -254,95 +225,3 @@ const toPlaylist = (info: PlaylistInfo): Playlist => {
   }
   return playlist;
 };
-
-export const renamePlaylistTool = defineTool({
-  annotations: IDEMPOTENT_WRITE_ANNOTATIONS,
-  description:
-    "Rename a user playlist or folder. Built-in playlists are refused. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.",
-  dryRunResult({ playlistId, name }) {
-    return {
-      playlist: { id: playlistId, isSmart: false, name, trackCount: 0 },
-    };
-  },
-  async handler({ playlistId, name }) {
-    const playlist = toPlaylist(
-      await playlistEditOperations.rename(playlistId, name)
-    );
-    return { logData: { playlistId }, structuredContent: { playlist } };
-  },
-  inputSchema: renamePlaylistInputSchema,
-  name: "music.rename_playlist",
-  outputSchema: renamePlaylistOutputSchema,
-  writesRequired: true,
-});
-
-export const createDeletePlaylistTool = (
-  operations: PlaylistEditOperations = playlistEditOperations
-) =>
-  defineTool({
-    annotations: DESTRUCTIVE_WRITE_ANNOTATIONS,
-    description:
-      "Delete a user playlist after the user confirms. Folders are refused. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.\nClients that support elicitation always show a confirmation prompt; other clients must pass confirm: true.",
-    dryRunResult({ playlistId }) {
-      return { deletedPlaylistId: playlistId, name: "DRY_RUN_PLAYLIST" };
-    },
-    async handler({ playlistId, confirm }, { canElicit, inputResponses }) {
-      const confirmationPending = canElicit
-        ? inputResponse(inputResponses, DELETE_CONFIRMATION_KEY).kind ===
-          "missing"
-        : confirm !== true;
-
-      if (confirmationPending) {
-        const playlist = await operations.describe(playlistId);
-        assertEditable(playlist, "delete");
-        const summary = `"${playlist.name}" (${describeTracks(playlist.trackCount)})`;
-        if (!canElicit) {
-          throw new MusicToolError(
-            "validation_error",
-            `This client cannot show a confirmation prompt. Ask the user to approve deleting ${summary}, then call again with confirm: true.`
-          );
-        }
-        return inputRequired({
-          inputRequests: {
-            [DELETE_CONFIRMATION_KEY]: inputRequired.elicit({
-              message: `Delete the playlist ${summary}? Its tracks stay in your library. This cannot be undone.`,
-              requestedSchema: deleteConfirmationSchema,
-            }),
-          },
-        });
-      }
-
-      if (canElicit) {
-        const answer = acceptedContent(
-          inputResponses,
-          DELETE_CONFIRMATION_KEY,
-          deleteConfirmationSchema
-        );
-        if (answer?.confirm !== true) {
-          throw new MusicToolError(
-            "validation_error",
-            "Deletion cancelled. Nothing was deleted."
-          );
-        }
-      }
-
-      const deleted = await operations.delete(playlistId);
-      return {
-        logData: {
-          confirmedBy: canElicit ? "elicitation" : "argument",
-          playlistId,
-          trackCount: deleted.trackCount,
-        },
-        structuredContent: {
-          deletedPlaylistId: deleted.id,
-          name: deleted.name,
-        },
-      };
-    },
-    inputSchema: deletePlaylistInputSchema,
-    name: "music.delete_playlist",
-    outputSchema: deletePlaylistOutputSchema,
-    writesRequired: true,
-  });
-
-export const deletePlaylistTool = createDeletePlaylistTool();

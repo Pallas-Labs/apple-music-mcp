@@ -6,51 +6,24 @@ import { runAppleScript } from "../applescript/runner.js";
 import type { ExecFn } from "../applescript/runner.js";
 import { buildScript } from "../applescript/templates.js";
 import { nameSchema, persistentIdSchema } from "../config.js";
-import {
-  ADDITIVE_WRITE_ANNOTATIONS,
-  defineTool,
-  READ_ONLY_ANNOTATIONS,
-} from "../tool-contracts.js";
 import { readParentIds, readPlaylistEntries } from "./playlist-tree.js";
 
 const folderSchema = z.object({
-  id: z.string().describe("Persistent folder ID."),
-  isRoot: z
-    .boolean()
-    .describe("True when the folder is at the top level of the library."),
+  id: z.string(),
+  isRoot: z.boolean(),
   name: z.string(),
-  parentId: z
-    .string()
-    .optional()
-    .describe(
-      "Persistent ID of the parent folder. Omitted for top-level folders."
-    ),
+  parentId: z.string().optional(),
 });
-type Folder = z.output<typeof folderSchema>;
+export type Folder = z.output<typeof folderSchema>;
 const folderRowSchema = folderSchema
   .pick({ id: true, name: true })
   .extend({ parentId: z.string() });
-const listFoldersInputSchema = z.object({
-  includeEmpty: z
-    .boolean()
-    .optional()
-    .describe(
-      "Include folders that directly contain no playlists (default true)."
-    ),
+export const listFoldersInputSchema = z.object({
+  includeEmpty: z.boolean().optional(),
 });
-const listFoldersOutputSchema = z.object({
-  folders: z.array(folderSchema),
-});
-const createFolderInputSchema = z.object({
-  name: nameSchema.describe("Folder name, 1-255 characters."),
-  parentId: persistentIdSchema
-    .optional()
-    .describe(
-      "Persistent folder ID from music.list_folders or music.create_folder. Omit to create at the top level."
-    ),
-});
-const createFolderOutputSchema = z.object({
-  folder: folderSchema,
+export const createFolderInputSchema = z.object({
+  name: nameSchema,
+  parentId: persistentIdSchema.optional(),
 });
 
 const toFolder = (row: z.output<typeof folderRowSchema>): Folder => {
@@ -144,48 +117,4 @@ export const createFolderOperations = (execFn?: ExecFn) => ({
     await createFolder(input, execFn),
   listFolders: async (includeEmpty: boolean) =>
     await listFolders(includeEmpty, execFn),
-});
-
-const folderOperations = createFolderOperations();
-
-export const listFoldersTool = defineTool({
-  annotations: READ_ONLY_ANNOTATIONS,
-  description:
-    "List Apple Music folder playlists with their persistent IDs and parent folder IDs.",
-  async handler({ includeEmpty = true }) {
-    const folders = await folderOperations.listFolders(includeEmpty);
-    return {
-      logData: { folderCount: folders.length, includeEmpty },
-      structuredContent: { folders },
-    };
-  },
-  inputSchema: listFoldersInputSchema,
-  name: "music.list_folders",
-  outputSchema: listFoldersOutputSchema,
-  writesRequired: false,
-});
-
-export const createFolderTool = defineTool({
-  annotations: ADDITIVE_WRITE_ANNOTATIONS,
-  description:
-    "Create a folder playlist, optionally inside a parent folder. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.",
-  dryRunResult({ name, parentId }) {
-    const folder: Folder = {
-      id: `DRYRUN_${Date.now()}`,
-      isRoot: parentId === undefined,
-      name,
-    };
-    if (parentId !== undefined) {
-      folder.parentId = parentId;
-    }
-    return { folder };
-  },
-  async handler({ name, parentId }) {
-    const folder = await folderOperations.createFolder({ name, parentId });
-    return { logData: { folderId: folder.id }, structuredContent: { folder } };
-  },
-  inputSchema: createFolderInputSchema,
-  name: "music.create_folder",
-  outputSchema: createFolderOutputSchema,
-  writesRequired: true,
 });

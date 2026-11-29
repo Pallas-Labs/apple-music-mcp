@@ -6,63 +6,34 @@ import { runAppleScript } from "../applescript/runner.js";
 import type { ExecFn } from "../applescript/runner.js";
 import { buildScript, buildRawScript } from "../applescript/templates.js";
 import { persistentIdSchema } from "../config.js";
-import {
-  ADDITIVE_WRITE_ANNOTATIONS,
-  defineTool,
-  IDEMPOTENT_WRITE_ANNOTATIONS,
-  READ_ONLY_ANNOTATIONS,
-} from "../tool-contracts.js";
-import type { ToolSchemaOutput } from "../tool-contracts.js";
 import { MusicToolError } from "../types.js";
 
 const playerStateSchema = z.enum(["playing", "paused", "stopped"]);
 
-const getNowPlayingInputSchema = z.object({});
 const getNowPlayingOutputSchema = z.object({
-  album: z.string().describe("Track album. Empty when stopped."),
-  artist: z.string().describe("Track artist. Empty when stopped."),
-  duration: z.number().describe("Track length in seconds. 0 when stopped."),
-  name: z.string().describe("Track name. Empty when stopped."),
+  album: z.string(),
+  artist: z.string(),
+  duration: z.number(),
+  name: z.string(),
   playerState: playerStateSchema,
-  position: z
-    .number()
-    .describe("Playback position in seconds. 0 when stopped."),
+  position: z.number(),
 });
-const playbackControlInputSchema = z.object({
-  action: z
-    .enum(["play", "pause", "next", "previous", "toggle"])
-    .describe(
-      "Playback command. next and previous change tracks; toggle switches between play and pause."
-    ),
+export const playbackControlInputSchema = z.object({
+  action: z.enum(["play", "pause", "next", "previous", "toggle"]),
 });
 const playbackControlOutputSchema = z.object({
-  action: z.string().describe("The action that ran."),
-  playerState: playerStateSchema.describe(
-    "Player state shortly after the action ran."
-  ),
+  action: z.string(),
+  playerState: playerStateSchema,
   success: z.boolean(),
 });
 
 const repeatModeSchema = z.enum(["off", "one", "all"]);
 
-const playInputSchema = z
+export const playInputSchema = z
   .object({
-    playlistId: persistentIdSchema
-      .optional()
-      .describe(
-        "Persistent playlist ID from music.list_playlists or music.create_playlist. Give this or trackId."
-      ),
-    shuffle: z
-      .boolean()
-      .optional()
-      .describe(
-        "Turn shuffle on or off before playback starts. Omit to keep the current setting."
-      ),
-    trackId: persistentIdSchema
-      .optional()
-      .describe(
-        "Persistent track ID from music.search_library, music.find_tracks, or music.get_playlist_tracks. Give this or playlistId."
-      ),
+    playlistId: persistentIdSchema.optional(),
+    shuffle: z.boolean().optional(),
+    trackId: persistentIdSchema.optional(),
   })
   .refine(
     (input) =>
@@ -72,39 +43,22 @@ const playInputSchema = z
     }
   );
 const playOutputSchema = z.object({
-  playerState: playerStateSchema.describe(
-    "Player state shortly after playback started."
-  ),
+  playerState: playerStateSchema,
   track: z
     .object({
       album: z.string(),
       artist: z.string(),
-      id: z.string().describe("Persistent track ID."),
+      id: z.string(),
       name: z.string(),
     })
-    .nullable()
-    .describe("The track now in the player, or null when no track is loaded."),
+    .nullable(),
 });
-const setPlayerInputSchema = z
+export const setPlayerInputSchema = z
   .object({
-    position: z
-      .number()
-      .min(0)
-      .optional()
-      .describe(
-        "Seek to this many seconds into the current track. Fails when the player is stopped."
-      ),
-    repeat: repeatModeSchema
-      .optional()
-      .describe("Repeat mode: off, one (repeat the current track), or all."),
-    shuffle: z.boolean().optional().describe("Turn shuffle on or off."),
-    volume: z
-      .number()
-      .int()
-      .min(0)
-      .max(100)
-      .optional()
-      .describe("Music's output volume, 0-100."),
+    position: z.number().min(0).optional(),
+    repeat: repeatModeSchema.optional(),
+    shuffle: z.boolean().optional(),
+    volume: z.number().int().min(0).max(100).optional(),
   })
   .refine(
     (input) =>
@@ -116,26 +70,24 @@ const setPlayerInputSchema = z
   );
 const setPlayerOutputSchema = z.object({
   playerState: playerStateSchema,
-  position: z
-    .number()
-    .describe("Playback position in seconds. 0 when stopped."),
-  repeat: repeatModeSchema.describe("Repeat mode."),
-  shuffle: z.boolean().describe("True when shuffle is on."),
-  volume: z.number().int().describe("Output volume, 0-100."),
+  position: z.number(),
+  repeat: repeatModeSchema,
+  shuffle: z.boolean(),
+  volume: z.number().int(),
 });
 
 export interface PlayTarget {
   kind: "playlist" | "track";
   id: string;
 }
-type PlayResult = ToolSchemaOutput<typeof playOutputSchema>;
-export type PlayerSettings = ToolSchemaOutput<typeof setPlayerInputSchema>;
-type PlayerStatus = ToolSchemaOutput<typeof setPlayerOutputSchema>;
-type NowPlaying = ToolSchemaOutput<typeof getNowPlayingOutputSchema>;
-type PlaybackAction = ToolSchemaOutput<
+export type PlayResult = z.output<typeof playOutputSchema>;
+export type PlayerSettings = z.output<typeof setPlayerInputSchema>;
+export type PlayerStatus = z.output<typeof setPlayerOutputSchema>;
+export type NowPlaying = z.output<typeof getNowPlayingOutputSchema>;
+export type PlaybackAction = z.output<
   typeof playbackControlInputSchema
 >["action"];
-type PlaybackControlResult = ToolSchemaOutput<
+export type PlaybackControlResult = z.output<
   typeof playbackControlOutputSchema
 >;
 
@@ -401,94 +353,3 @@ export const createPlaybackOperations = (execFn?: ExecFn) => ({
 const playbackOperations = createPlaybackOperations();
 export const getNowPlaying = async (): Promise<NowPlaying> =>
   await playbackOperations.getNowPlaying();
-
-export const getNowPlayingTool = defineTool({
-  annotations: READ_ONLY_ANNOTATIONS,
-  description:
-    "Get the currently playing track: name, artist, album, duration, position, and player state.",
-  async handler() {
-    const nowPlaying = await playbackOperations.getNowPlaying();
-    return { structuredContent: nowPlaying };
-  },
-  inputSchema: getNowPlayingInputSchema,
-  name: "music.get_now_playing",
-  outputSchema: getNowPlayingOutputSchema,
-  writesRequired: false,
-});
-
-export const playbackControlTool = defineTool({
-  annotations: ADDITIVE_WRITE_ANNOTATIONS,
-  description:
-    "Control Apple Music playback: play, pause, next, previous, or toggle. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.",
-  dryRunResult({ action }) {
-    const playerState: "paused" | "playing" =
-      action === "pause" ? "paused" : "playing";
-    return {
-      action,
-      playerState,
-      success: true,
-    };
-  },
-  async handler({ action }) {
-    const result = await playbackOperations.controlPlayback(action);
-    return { logData: { action }, structuredContent: result };
-  },
-  inputSchema: playbackControlInputSchema,
-  name: "music.playback_control",
-  outputSchema: playbackControlOutputSchema,
-  writesRequired: true,
-});
-
-export const playTool = defineTool({
-  annotations: ADDITIVE_WRITE_ANNOTATIONS,
-  description:
-    "Play a playlist or a library track, optionally setting shuffle first. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.",
-  dryRunResult() {
-    return { playerState: "playing" as const, track: null };
-  },
-  async handler({ playlistId, trackId, shuffle }) {
-    const target: PlayTarget =
-      playlistId === undefined
-        ? { id: trackId ?? "", kind: "track" }
-        : { id: playlistId, kind: "playlist" };
-    const result = await playbackOperations.play(target, shuffle);
-    return {
-      logData: {
-        playerState: result.playerState,
-        shuffle,
-        target: target.kind,
-      },
-      structuredContent: result,
-    };
-  },
-  inputSchema: playInputSchema,
-  name: "music.play",
-  outputSchema: playOutputSchema,
-  writesRequired: true,
-});
-
-export const setPlayerTool = defineTool({
-  annotations: IDEMPOTENT_WRITE_ANNOTATIONS,
-  description:
-    "Set volume, shuffle, repeat, or playback position and report the result. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.",
-  dryRunResult({ volume, shuffle, repeat, position }) {
-    return {
-      playerState: "stopped" as const,
-      position: position ?? 0,
-      repeat: repeat ?? "off",
-      shuffle: shuffle ?? false,
-      volume: volume ?? 0,
-    };
-  },
-  async handler(settings) {
-    const status = await playbackOperations.setPlayer(settings);
-    return {
-      logData: { changed: Object.keys(settings) },
-      structuredContent: status,
-    };
-  },
-  inputSchema: setPlayerInputSchema,
-  name: "music.set_player",
-  outputSchema: setPlayerOutputSchema,
-  writesRequired: true,
-});

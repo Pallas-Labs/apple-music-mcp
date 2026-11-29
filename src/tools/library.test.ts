@@ -6,7 +6,7 @@ import {
   buildUpdateTrackScript,
   createLibraryOperations,
   planTrackWrites,
-  updateTrackTool,
+  updateTrackInputSchema,
 } from "./library.js";
 
 const TRACK_ID = "AAAABBBBCCCCDDDD";
@@ -28,7 +28,7 @@ const errorOf = async <T>(promise: Promise<T>): Promise<MusicToolError> => {
 
 describe("music.update_track input", () => {
   test("requires a change and rejects contradictory or out-of-range values", () => {
-    const schema = updateTrackTool.inputSchema;
+    const schema = updateTrackInputSchema;
     expect(schema.safeParse({ trackId: TRACK_ID }).success).toBe(false);
     expect(
       schema.safeParse({ disliked: true, favorited: true, trackId: TRACK_ID })

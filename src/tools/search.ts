@@ -5,42 +5,23 @@ import { parseAppleScriptJson } from "../applescript/parse.js";
 import { runAppleScript } from "../applescript/runner.js";
 import type { ExecFn } from "../applescript/runner.js";
 import { buildScript } from "../applescript/templates.js";
-import { defineTool, READ_ONLY_ANNOTATIONS } from "../tool-contracts.js";
-import type { ToolSchemaOutput } from "../tool-contracts.js";
 import { durationOutputSchema, trackIdOutputSchema } from "./tracks.js";
 
-const searchLibraryInputSchema = z.object({
-  limit: z
-    .number()
-    .int()
-    .min(1)
-    .max(50)
-    .optional()
-    .describe("Maximum results, 1-50 (default 50)."),
-  query: z
-    .string()
-    .trim()
-    .min(1)
-    .max(255)
-    .describe(
-      "Search text, 1-255 characters. Uses the Music app's library search."
-    ),
+export const searchLibraryInputSchema = z.object({
+  limit: z.number().int().min(1).max(50).optional(),
+  query: z.string().trim().min(1).max(255),
 });
-const searchLibraryOutputSchema = z.object({
-  tracks: z.array(
-    z.object({
-      album: z.string(),
-      artist: z.string(),
-      duration: durationOutputSchema,
-      id: trackIdOutputSchema,
-      name: z.string(),
-    })
-  ),
-});
+const searchLibraryTracksSchema = z.array(
+  z.object({
+    album: z.string(),
+    artist: z.string(),
+    duration: durationOutputSchema,
+    id: trackIdOutputSchema,
+    name: z.string(),
+  })
+);
 
-type SearchResult = ToolSchemaOutput<
-  typeof searchLibraryOutputSchema
->["tracks"];
+type SearchResult = z.output<typeof searchLibraryTracksSchema>;
 
 const searchLibrary = async (
   query: string,
@@ -95,7 +76,7 @@ end jsonTracks`;
   const result = await runAppleScript(buildScript(body), 30_000, execFn);
   return parseAppleScriptJson(
     result.stdout,
-    searchLibraryOutputSchema.shape.tracks,
+    searchLibraryTracksSchema,
     "Music returned an invalid search payload."
   );
 };
@@ -103,23 +84,4 @@ end jsonTracks`;
 export const createSearchOperations = (execFn?: ExecFn) => ({
   searchLibrary: async (query: string, limit: number) =>
     await searchLibrary(query, limit, execFn),
-});
-
-const searchOperations = createSearchOperations();
-
-export const searchLibraryTool = defineTool({
-  annotations: READ_ONLY_ANNOTATIONS,
-  description:
-    "Search the Apple Music library for tracks by text and return up to 50 matches with persistent IDs.",
-  async handler({ query, limit }) {
-    const tracks = await searchOperations.searchLibrary(query, limit ?? 50);
-    return {
-      logData: { query, resultCount: tracks.length },
-      structuredContent: { tracks },
-    };
-  },
-  inputSchema: searchLibraryInputSchema,
-  name: "music.search_library",
-  outputSchema: searchLibraryOutputSchema,
-  writesRequired: false,
 });

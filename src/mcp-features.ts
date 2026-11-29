@@ -1,7 +1,8 @@
 import type { CacheHint, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
-import { getNowPlaying } from "./tools/playback.js";
+import type { ExecFn } from "./applescript/runner.js";
+import { createPlaybackOperations } from "./tools/playback.js";
 
 // The catalogue is fixed for the process lifetime: env flags are read once at startup.
 export const STATIC_CATALOGUE_CACHE_HINT = Object.freeze({
@@ -16,26 +17,26 @@ const LIVE_CACHE_HINT = Object.freeze({
 
 const SERVER_GUIDE = `# Apple Music MCP guide
 
-1. Call \`music.health\` before accessing Apple Music.
-2. Use read-only tools to inspect folders, playlists, tracks, and playback.
-3. Persistent IDs returned by read tools are the IDs accepted by mutation tools.
-4. Write tools require \`APPLE_MUSIC_MCP_ENABLE_WRITES=true\`.
-5. Set \`APPLE_MUSIC_MCP_DRY_RUN=true\` to preview write results without changing Music.
-6. Bulk AppleScript mutations are non-atomic and may partially succeed; inspect the returned ID lists.
-7. Each successful result is \`structuredContent\` that matches the tool's \`outputSchema\`.
-8. Errors set \`isError\`. Errors raised by this server return JSON text \`{"code": "...", "message": "..."}\`; SDK input validation errors are plain text.
-9. Clients that run tools from code should chain read calls in one script and pass persistent IDs between tools.
-10. \`music.delete_playlist\` asks the user to confirm when the client supports elicitation. Other clients must pass \`confirm: true\`, and only after the user approves.
+1. Run JavaScript programs through the \`execute\` tool. Call \`help()\` inside a program for detailed topics (\`playlists\`, \`tracks\`, \`playback\`, \`writes\`, \`errors\`).
+2. Call \`health()\` first when unsure whether Music is running, automation permission is granted, or writes are enabled.
+3. Chain reads, filtering, deduplication, and summaries inside one \`execute\` call, and return only compact results.
+4. \`playlists()\` and \`folders()\` are cached within a single run and cleared automatically after any playlist or folder write.
+5. All writes require \`APPLE_MUSIC_MCP_ENABLE_WRITES=true\`. Set \`APPLE_MUSIC_MCP_DRY_RUN=true\` to preview writes without changing Music.
+6. AppleScript writes apply immediately and are not rolled back on throw. Every write that ran is listed in the result's \`mutations\` array, even when \`ok\` is \`false\`.
+7. Bulk \`add\` and \`remove\` accept 1-100 unique persistent track IDs per call; chunk larger arrays in JS and check \`missingTrackIds\`, \`failedTrackIds\`, and \`warnings\`.
+8. Deleting a playlist requires \`delete({ confirm: true })\` after the user approves. Calling \`delete()\` without \`confirm: true\` inspects the playlist and reports its name and track count.
 `;
 
-export const registerResources = (server: McpServer): void => {
+export const registerResources = (server: McpServer, execFn?: ExecFn): void => {
+  const playback = createPlaybackOperations(execFn);
+
   server.registerResource(
     "apple-music-guide",
     "music://guide",
     {
       cacheHint: STATIC_CATALOGUE_CACHE_HINT,
       description:
-        "Safe usage, identifiers, and write controls for this server.",
+        "Safe usage, code-mode API rules, and write controls for this server.",
       mimeType: "text/markdown",
       title: "Apple Music MCP guide",
     },
@@ -59,7 +60,7 @@ export const registerResources = (server: McpServer): void => {
       contents: [
         {
           mimeType: "application/json",
-          text: JSON.stringify(await getNowPlaying()),
+          text: JSON.stringify(await playback.getNowPlaying()),
           uri: uri.href,
         },
       ],
@@ -101,9 +102,9 @@ export const registerPrompts = (server: McpServer): void => {
               name === undefined
                 ? "Choose a concise playlist name."
                 : `Use the playlist name: ${name}.`,
-              "Call music.health first, then use music.find_tracks with explicit bounded criteria.",
+              "Use execute to call health() and library.find(...) with explicit bounded criteria, and summarize the proposed tracks.",
               "Show the proposed tracks before creating anything unless I already approved creation.",
-              "Use music.create_playlist_from_criteria only after approval and report partial failures.",
+              "Create the playlist with createPlaylistFromCriteria(...) or createPlaylist(...) + add(...) only after approval, and report any partial failures from the mutations ledger.",
             ].join("\n"),
             type: "text" as const,
           },
@@ -124,7 +125,7 @@ export const registerPrompts = (server: McpServer): void => {
       messages: [
         {
           content: {
-            text: "Call music.health, music.get_now_playing, music.list_folders, and music.list_playlists. Summarize my Apple Music library and current playback. Do not call write tools.",
+            text: "Use one execute call to run health(), player.nowPlaying(), folders(), and playlists(). Summarize my Apple Music library and current playback without running any writes.",
             type: "text" as const,
           },
           role: "user" as const,
