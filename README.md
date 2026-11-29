@@ -1,6 +1,6 @@
 # apple-music-mcp
 
-[![npm](https://img.shields.io/npm/v/%40pallas--labs%2Fapple-music-mcp)](https://www.npmjs.com/package/@pallas-labs/apple-music-mcp) [![macOS only](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/parthmangrola/apple-music-mcp) [![MIT License](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
+[![npm](https://img.shields.io/npm/v/%40pallas--labs%2Fapple-music-mcp)](https://www.npmjs.com/package/@pallas-labs/apple-music-mcp) [![macOS only](https://img.shields.io/badge/platform-macOS-lightgrey)](https://github.com/Pallas-Labs/apple-music-mcp) [![MIT License](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
 Code-mode MCP server for controlling Apple Music on macOS. Exposes a single `execute` tool that runs confined JavaScript programs in [`psychoscript`](https://github.com/anomalyco/psychoscript) against Apple Music via AppleScript and JXA. Implements MCP 2026-07-28 and remains compatible with initialization-based 2025 clients over stdio and Streamable HTTP. Requires macOS and Node.js 24+ (or Bun 1.4+).
 
@@ -65,6 +65,7 @@ Inside `execute`, programs call these host globals and handle methods (call `hel
 - **Dry run**: Set `APPLE_MUSIC_MCP_DRY_RUN=true` (along with writes enabled) to preview mutations without changing Music. Dry-run IDs (`DRYRUN0000000001`, ...) chain across calls in the same script.
 - **Non-atomic mutations**: AppleScript has no transactions or rollback. Writes serialize through an internal mutation lock and apply immediately. Every write that ran is recorded in `result.mutations`, even if a later line in the script throws. Partial bulk failures (`missingTrackIds` or `failedTrackIds`) also appear in `result.warnings`.
 - **Track matching**: `library.find()` requires at least one text or numeric filter. Music applies the most selective filter across the library, the server reads up to 50,000 candidates in bulk, applies remaining filters, sorts, and slices to `limit`. When `truncated` is `true`, `totalMatched` is a lower bound.
+- **Sandbox limits**: Each `execute` run has a 180-second execution timeout, a 256 KiB output size cap, and forwards MCP request cancellation via `AbortSignal`.
 
 ## Resources and prompts
 
@@ -96,14 +97,14 @@ Add the server with the CLI:
 codex mcp add apple_music -- npx -y @pallas-labs/apple-music-mcp
 ```
 
-Set safe timeouts in `~/.codex/config.toml` (large library scans can take up to 120s):
+Set safe timeouts in `~/.codex/config.toml` (multi-step `execute` scripts allow up to 180s):
 
 ```toml
 [mcp_servers.apple_music]
 command = "npx"
 args = ["-y", "@pallas-labs/apple-music-mcp"]
 startup_timeout_sec = 20
-tool_timeout_sec = 130
+tool_timeout_sec = 190
 
 [mcp_servers.apple_music.env]
 APPLE_MUSIC_MCP_ENABLE_WRITES = "false"
@@ -223,7 +224,7 @@ INTEGRATION=true bun test src
 
 **"Permission denied to control Music"** See the [Permissions](#permissions) section above.
 
-**"AppleScript command timed out"** Large libraries can be slow. Track discovery usually finishes in a few seconds because Music filters the library and the server reads matches in bulk, but it allows up to 120 seconds for very large libraries. Playlist listing allows up to 70 seconds. In Codex, set `tool_timeout_sec = 130` for this server. If you still hit timeouts, run `health()` first to warm up the connection.
+**"AppleScript command timed out"** Large libraries can be slow. Track discovery usually finishes in a few seconds because Music filters the library and the server reads matches in bulk, but it allows up to 120 seconds for very large libraries (and `execute` allows up to 180 seconds overall). Playlist listing allows up to 70 seconds. In Codex, set `tool_timeout_sec = 190` for this server. If you still hit timeouts, run `health()` first to warm up the connection.
 
 **Mutations are non-atomic** AppleScript doesn't support transactions. Bulk operations may partially succeed. Inspect `result.mutations`, `result.warnings`, and the returned added/removed, missing, and failed ID arrays instead of assuming every step completed cleanly.
 

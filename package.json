@@ -14,7 +14,7 @@
   "author": "Parth Mangrola",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/parthmangrola/apple-music-mcp.git"
+    "url": "git+https://github.com/Pallas-Labs/apple-music-mcp.git"
   },
   "bin": {
     "apple-music-mcp": "dist/index.js"
