@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0
+
+### Breaking Changes
+
+- Replaced the 20 individual `music.*` MCP tools with a single code-mode `execute` tool powered by `psychoscript` 0.3.0.
+- Bumped minimum Node.js engine requirement from `>=20` to `>=24` (required by `psychoscript`).
+- Playlist deletion now uses `p.delete({ confirm: true })` inside `execute` instead of MCP elicitation; calling `p.delete()` without `confirm: true` inspects the playlist and throws with its name and track count.
+
+### Added
+
+- Sandboxed JavaScript program API (`src/program.ts`, `src/help.ts`) with domain handles (`playlist(idOrName)`, `folder(idOrName)`, `createPlaylist`, `createFolder`, `createPlaylistFromCriteria`), `library`, `player`, `health()`, and on-demand `help(topic)`.
+- `PlaylistHandle.allTracks({ max? })` helper that paginates playlist tracks in 100-track pages inside the sandbox.
+- Run-scoped read cache for `playlists()` and `folders()` (shared across parallel calls within a script and invalidated automatically after any playlist or folder write).
+- Mutation ledger (`result.mutations`) and partial-failure `result.warnings` returned on every `execute` call, including when a later line throws.
+- Deterministic dry-run IDs (`DRYRUN0000000001`, ...) that chain across `createFolder`, `createPlaylist`, `playlist()`, `add()`, `rename()`, `move()`, `play()`, and `delete()` without touching Apple Music.
+- Request cancellation forwarding via `AbortSignal` and `HostFailure` preservation of `MusicToolError` error codes with source locations.
+
+### Changed
+
+- `execute` tool annotations dynamically set `readOnlyHint: true` and `destructiveHint: false` when `APPLE_MUSIC_MCP_ENABLE_WRITES` is disabled.
+- Updated `music://guide`, `curate-playlist`, and `library-overview` prompts and README for code mode.
+
 ## 0.3.0
 
 ### Added

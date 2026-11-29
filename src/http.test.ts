@@ -35,7 +35,7 @@ describe("HTTP transport", () => {
       await client.connect(new StreamableHTTPClientTransport(url));
       try {
         const { tools } = await client.listTools();
-        expect(tools.map((tool) => tool.name)).toContain("music.find_tracks");
+        expect(tools.map((tool) => tool.name)).toEqual(["execute"]);
       } finally {
         await client.close();
       }

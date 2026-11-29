@@ -6,13 +6,6 @@ import { runJavaScript } from "../applescript/runner.js";
 import type { ExecFn } from "../applescript/runner.js";
 import { buildJavaScript } from "../applescript/templates.js";
 import { persistentIdSchema } from "../config.js";
-import {
-  ADDITIVE_WRITE_ANNOTATIONS,
-  defineTool,
-  DESTRUCTIVE_WRITE_ANNOTATIONS,
-  READ_ONLY_ANNOTATIONS,
-} from "../tool-contracts.js";
-import type { ToolSchemaOutput } from "../tool-contracts.js";
 import { MusicToolError } from "../types.js";
 import type {
   LibraryTrack,
@@ -23,18 +16,9 @@ import type {
 
 /** Cap on candidate rows returned from Music, bounding payload size and server memory. */
 export const FIND_TRACKS_CANDIDATE_CAP = 50_000;
-const CANDIDATE_CAP_TEXT = FIND_TRACKS_CANDIDATE_CAP.toLocaleString("en-US");
 
-export const scannedOutputSchema = z
-  .number()
-  .describe(
-    `Number of candidate tracks Music returned for the primary filter and that were examined, at most ${CANDIDATE_CAP_TEXT}.`
-  );
-export const truncatedOutputSchema = z
-  .boolean()
-  .describe(
-    `True when more than ${CANDIDATE_CAP_TEXT} candidates matched the primary filter, so matches may be missing.`
-  );
+export const scannedOutputSchema = z.number();
+export const truncatedOutputSchema = z.boolean();
 
 /** Track property paired with the criteria field that substring-matches it. */
 const TEXT_FILTERS = [
@@ -211,23 +195,10 @@ const findTracksOutputSchema = z.object({
     .describe("Matching tracks after sorting, at most limit."),
   truncated: truncatedOutputSchema,
 });
-const getPlaylistTracksInputSchema = z.object({
-  limit: z
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .optional()
-    .describe("Maximum tracks to return, 1-100 (default 50)."),
-  offset: z
-    .number()
-    .int()
-    .min(0)
-    .optional()
-    .describe("Zero-based index of the first track to return (default 0)."),
-  playlistId: persistentIdSchema.describe(
-    "Persistent playlist ID from music.list_playlists or music.create_playlist."
-  ),
+export const getPlaylistTracksInputSchema = z.object({
+  limit: z.number().int().min(1).max(100).optional(),
+  offset: z.number().int().min(0).optional(),
+  playlistId: persistentIdSchema,
 });
 const getPlaylistTracksOutputSchema = z.object({
   limit: z.number().describe("The limit that was applied."),
@@ -249,16 +220,7 @@ export const trackIdsSchema = z
   .max(100)
   .refine((trackIds) => !hasDuplicateTrackIds(trackIds), {
     message: "Track IDs must be unique.",
-  })
-  .describe(
-    "1-100 unique persistent track IDs from music.find_tracks, music.search_library, or music.get_playlist_tracks."
-  );
-const trackMutationInputSchema = z.object({
-  playlistId: persistentIdSchema.describe(
-    "Persistent playlist ID from music.list_playlists or music.create_playlist."
-  ),
-  trackIds: trackIdsSchema,
-});
+  });
 const requestedOutputSchema = z
   .number()
   .int()
@@ -342,11 +304,12 @@ const playlistTracksResultSchema = getPlaylistTracksOutputSchema;
 const INVALID_FIND_TRACKS_PAYLOAD =
   "Music returned an invalid find tracks payload.";
 
-export type FindTracksResult = ToolSchemaOutput<typeof findTracksOutputSchema>;
-export type AddTracksResult = ToolSchemaOutput<typeof addTracksOutputSchema>;
-export type RemoveTracksResult = ToolSchemaOutput<
-  typeof removeTracksOutputSchema
+export type FindTracksResult = z.output<typeof findTracksOutputSchema>;
+export type PlaylistTracksResult = z.output<
+  typeof getPlaylistTracksOutputSchema
 >;
+export type AddTracksResult = z.output<typeof addTracksOutputSchema>;
+export type RemoveTracksResult = z.output<typeof removeTracksOutputSchema>;
 
 export type FindTracksPrefilter =
   | {
@@ -847,119 +810,3 @@ export const createTrackOperations = (execFn?: ExecFn) => ({
 const defaultTrackOperations = createTrackOperations();
 export const { findTracks } = defaultTrackOperations;
 export const { addTracksToPlaylist } = defaultTrackOperations;
-
-export const findTracksTool = defineTool({
-  annotations: READ_ONLY_ANNOTATIONS,
-  description: `Find library tracks by name, artist, album, genre, year, or play count across the whole library.\nRequires at least one filter. Up to ${CANDIDATE_CAP_TEXT} candidates are examined; when truncated is true, totalMatched is a lower bound.`,
-  async handler(criteria) {
-    const result = await findTracks(criteria);
-    return {
-      logData: {
-        returnedCount: result.tracks.length,
-        scanned: result.scanned,
-        sortBy: criteria.sortBy ?? "name",
-        totalMatched: result.totalMatched,
-        truncated: result.truncated,
-      },
-      structuredContent: result,
-    };
-  },
-  inputSchema: trackCriteriaSchema,
-  name: "music.find_tracks",
-  outputSchema: findTracksOutputSchema,
-  writesRequired: false,
-});
-
-export const getPlaylistTracksTool = defineTool({
-  annotations: READ_ONLY_ANNOTATIONS,
-  description:
-    "Get one page of a playlist's tracks with persistent IDs, using offset and limit.",
-  async handler({ playlistId, offset, limit }) {
-    const result = await defaultTrackOperations.getPlaylistTracks(
-      playlistId,
-      offset ?? 0,
-      limit ?? 50
-    );
-    return {
-      logData: {
-        playlistId,
-        total: result.total,
-        trackCount: result.tracks.length,
-      },
-      structuredContent: result,
-    };
-  },
-  inputSchema: getPlaylistTracksInputSchema,
-  name: "music.get_playlist_tracks",
-  outputSchema: getPlaylistTracksOutputSchema,
-  writesRequired: false,
-});
-
-export const addTracksToPlaylistTool = defineTool({
-  annotations: ADDITIVE_WRITE_ANNOTATIONS,
-  description:
-    "Add up to 100 unique tracks to a playlist by persistent ID and report per-ID outcomes.\nRequires APPLE_MUSIC_MCP_ENABLE_WRITES=true. Not atomic: check missingTrackIds and failedTrackIds.",
-  dryRunResult({ playlistId, trackIds }) {
-    return {
-      added: trackIds.length,
-      addedTrackIds: trackIds,
-      failedTrackIds: [],
-      missingTrackIds: [],
-      playlistId,
-      requested: trackIds.length,
-    };
-  },
-  async handler({ playlistId, trackIds }) {
-    const result = await addTracksToPlaylist(playlistId, trackIds);
-    return {
-      logData: {
-        addedCount: result.added,
-        failedCount: result.failedTrackIds.length,
-        missingCount: result.missingTrackIds.length,
-        playlistId,
-        requestedCount: result.requested,
-      },
-      structuredContent: result,
-    };
-  },
-  inputSchema: trackMutationInputSchema,
-  name: "music.add_tracks_to_playlist",
-  outputSchema: addTracksOutputSchema,
-  writesRequired: true,
-});
-
-export const removeTracksFromPlaylistTool = defineTool({
-  annotations: DESTRUCTIVE_WRITE_ANNOTATIONS,
-  description:
-    "Remove every instance of up to 100 unique tracks from a playlist and report per-ID outcomes.\nRequires APPLE_MUSIC_MCP_ENABLE_WRITES=true. Not atomic: check missingTrackIds and failedTrackIds.",
-  dryRunResult({ playlistId, trackIds }) {
-    return {
-      failedTrackIds: [],
-      missingTrackIds: [],
-      playlistId,
-      removed: trackIds.length,
-      removedTrackIds: trackIds,
-      requested: trackIds.length,
-    };
-  },
-  async handler({ playlistId, trackIds }) {
-    const result = await defaultTrackOperations.removeTracksFromPlaylist(
-      playlistId,
-      trackIds
-    );
-    return {
-      logData: {
-        failedCount: result.failedTrackIds.length,
-        missingCount: result.missingTrackIds.length,
-        playlistId,
-        removedCount: result.removed,
-        requestedCount: result.requested,
-      },
-      structuredContent: result,
-    };
-  },
-  inputSchema: trackMutationInputSchema,
-  name: "music.remove_tracks_from_playlist",
-  outputSchema: removeTracksOutputSchema,
-  writesRequired: true,
-});

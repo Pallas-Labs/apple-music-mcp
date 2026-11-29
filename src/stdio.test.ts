@@ -5,8 +5,6 @@ import { Client } from "@modelcontextprotocol/client";
 import type { ClientOptions, ProtocolEra } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
-import { allTools } from "./tools/index.js";
-
 const ENTRYPOINT = fileURLToPath(new URL("index.ts", import.meta.url));
 
 // Mirrors OpenCode's per-server `protocol` option: "legacy", "auto", and "2026-07-28".
@@ -48,9 +46,7 @@ describe("stdio entrypoint", () => {
         expect(connectMs).toBeLessThan(5000);
 
         const { tools } = await client.listTools();
-        expect(tools.map((tool) => tool.name)).toEqual(
-          allTools.map((tool) => tool.name)
-        );
+        expect(tools.map((tool) => tool.name)).toEqual(["execute"]);
       } finally {
         await client.close();
       }

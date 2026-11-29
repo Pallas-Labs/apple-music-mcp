@@ -5,8 +5,8 @@ import type { ExecFn } from "../applescript/runner.js";
 import { MusicToolError } from "../types.js";
 import {
   createPlaybackOperations,
-  playTool,
-  setPlayerTool,
+  playInputSchema,
+  setPlayerInputSchema,
 } from "./playback.js";
 
 const recordingRunner = (stdout: string) => {
@@ -42,7 +42,7 @@ const PLAYING_PAYLOAD = JSON.stringify({
 
 describe("music.play input", () => {
   test("requires exactly one of playlistId or trackId", () => {
-    const schema = playTool.inputSchema;
+    const schema = playInputSchema;
     expect(schema.safeParse({}).success).toBe(false);
     expect(
       schema.safeParse({
@@ -116,7 +116,7 @@ describe("createPlaybackOperations.play", () => {
 
 describe("music.set_player input", () => {
   test("requires at least one setting and bounds each value", () => {
-    const schema = setPlayerTool.inputSchema;
+    const schema = setPlayerInputSchema;
     expect(schema.safeParse({}).success).toBe(false);
     expect(schema.safeParse({ volume: 101 }).success).toBe(false);
     expect(schema.safeParse({ volume: 50.5 }).success).toBe(false);

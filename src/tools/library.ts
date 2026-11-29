@@ -6,34 +6,14 @@ import { runAppleScript } from "../applescript/runner.js";
 import type { ExecFn } from "../applescript/runner.js";
 import { buildScript } from "../applescript/templates.js";
 import { persistentIdSchema } from "../config.js";
-import { defineTool, IDEMPOTENT_WRITE_ANNOTATIONS } from "../tool-contracts.js";
-import type { ToolSchemaOutput } from "../tool-contracts.js";
 import { MusicToolError } from "../types.js";
 
-const updateTrackInputSchema = z
+export const updateTrackInputSchema = z
   .object({
-    disliked: z
-      .boolean()
-      .optional()
-      .describe(
-        "Mark or unmark the track as disliked. true also clears favorited."
-      ),
-    favorited: z
-      .boolean()
-      .optional()
-      .describe(
-        "Mark or unmark the track as a favorite. true also clears disliked."
-      ),
-    rating: z
-      .number()
-      .int()
-      .min(0)
-      .max(5)
-      .optional()
-      .describe("Star rating from 0 to 5. 0 clears the rating."),
-    trackId: persistentIdSchema.describe(
-      "Persistent track ID from music.search_library, music.find_tracks, or music.get_playlist_tracks."
-    ),
+    disliked: z.boolean().optional(),
+    favorited: z.boolean().optional(),
+    rating: z.number().int().min(0).max(5).optional(),
+    trackId: persistentIdSchema,
   })
   .refine(
     (input) =>
@@ -45,19 +25,8 @@ const updateTrackInputSchema = z
   .refine((input) => !(input.favorited === true && input.disliked === true), {
     message: "A track cannot be both favorited and disliked.",
   });
-const updateTrackOutputSchema = z.object({
-  disliked: z.boolean().describe("True when the track is disliked."),
-  favorited: z.boolean().describe("True when the track is a favorite."),
-  rating: z
-    .number()
-    .int()
-    .describe(
-      "Star rating from 0 to 5, rounded. Music may derive it from the album rating."
-    ),
-  trackId: z.string().describe("Persistent track ID."),
-});
 
-type TrackUpdate = ToolSchemaOutput<typeof updateTrackInputSchema>;
+export type TrackUpdate = z.output<typeof updateTrackInputSchema>;
 type TrackFlag = "favorited" | "disliked";
 /** Property writes in Music's units: booleans for the flags, 0-100 for rating. */
 export type TrackWrites = Partial<Record<TrackFlag, boolean>> & {
@@ -152,32 +121,4 @@ export const createLibraryOperations = (execFn?: ExecFn) => ({
       trackId,
     };
   },
-});
-
-const libraryOperations = createLibraryOperations();
-
-export const updateTrackTool = defineTool({
-  annotations: IDEMPOTENT_WRITE_ANNOTATIONS,
-  description:
-    "Set a library track's favorite, dislike, or 0-5 star rating. Requires APPLE_MUSIC_MCP_ENABLE_WRITES=true.",
-  dryRunResult(input) {
-    const writes = planTrackWrites(input);
-    return {
-      disliked: writes.disliked ?? false,
-      favorited: writes.favorited ?? false,
-      rating: input.rating ?? 0,
-      trackId: input.trackId,
-    };
-  },
-  async handler(input) {
-    const result = await libraryOperations.updateTrack(
-      input.trackId,
-      planTrackWrites(input)
-    );
-    return { logData: { trackId: input.trackId }, structuredContent: result };
-  },
-  inputSchema: updateTrackInputSchema,
-  name: "music.update_track",
-  outputSchema: updateTrackOutputSchema,
-  writesRequired: true,
 });

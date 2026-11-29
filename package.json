@@ -1,10 +1,11 @@
 {
   "name": "@pallas-labs/apple-music-mcp",
-  "version": "0.3.0",
-  "description": "MCP server for controlling Apple Music on macOS via AppleScript",
+  "version": "0.4.0",
+  "description": "Code-mode MCP server for controlling Apple Music on macOS via JavaScript programs",
   "keywords": [
     "apple-music",
     "applescript",
+    "code-mode",
     "macos",
     "mcp",
     "model-context-protocol"
@@ -47,6 +48,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.3.1",
+    "psychoscript": "0.3.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -60,7 +62,7 @@
     "ultracite": "8.0.0"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "packageManager": "bun@1.4.3"
 }
