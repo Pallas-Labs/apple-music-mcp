@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.3.1",
-    "psychoscript": "0.3.0",
+    "psychoscript": "0.21.0",
     "zod": "^4.6.5"
   },
   "devDependencies": {
