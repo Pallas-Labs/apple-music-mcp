@@ -4,7 +4,7 @@
 
 ### Breaking Changes
 
-- Replaced the 20 individual `music.*` MCP tools with a single code-mode `execute` tool powered by `psychoscript` 0.3.0.
+- Replaced the 20 individual `music.*` MCP tools with a single code-mode `execute` tool powered by `psychoscript` 0.21.0.
 - Bumped minimum Node.js engine requirement from `>=20` to `>=24` (required by `psychoscript`).
 - Playlist deletion now uses `p.delete({ confirm: true })` inside `execute` instead of MCP elicitation; calling `p.delete()` without `confirm: true` inspects the playlist and throws with its name and track count.
 

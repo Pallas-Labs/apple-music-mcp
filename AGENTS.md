@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Code-mode MCP server for controlling Apple Music on macOS via AppleScript and JXA. Exposes a single `execute` tool running confined JavaScript programs in `psychoscript` 0.3.0. TypeScript on Bun 1.4+ / Node 24+, compiled to `dist/` with `tsc`, linted and formatted with Ultracite (oxlint + `anti-slop` + oxfmt).
+Code-mode MCP server for controlling Apple Music on macOS via AppleScript and JXA. Exposes a single `execute` tool running confined JavaScript programs in `psychoscript` 0.21.0. TypeScript on Bun 1.4+ / Node 24+, compiled to `dist/` with `tsc`, linted and formatted with Ultracite (oxlint + `anti-slop` + oxfmt).
 
 ## Project map
 
